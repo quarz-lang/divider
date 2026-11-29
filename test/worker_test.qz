@@ -170,6 +170,10 @@ end
 # with two workers, the notification, failures and retries, Discard,
 # Snooze, timeouts, cancellation, shutdown, rescue and pruning.
 class WorkerTest < Test::Case
+  # Its tests share PG_TEST_URL's server and tables when it is set: they
+  # run one at a time under `quarz test --parallel` (divider#57).
+  override def self.serial? -> Bool = true
+
   ALL = [WtCount, WtFail, WtDiscard, WtDiscardNul, WtSnooze, WtSlow, WtLong, WtBlock, WtFinish, WtNoPerform, WtShared, WtAwait, WtTwo, WtArgsError, WtTyped, WtQuick, WtSnoozeNow, WtRetry, WtRetryNegative, WtRetryRaises, WtHold]
 
   def with_repo(&: (Rotor::Repo, String) -> Void) -> Void

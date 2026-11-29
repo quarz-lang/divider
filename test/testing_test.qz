@@ -54,6 +54,11 @@ end
 
 # `Divider::Testing`: fake, inline (in and out of transactions) and drain.
 class TestingTest < Test::Case
+  # Divider::Testing's modes are the process's, and its tests share
+  # PG_TEST_URL's server when set: they run one at a time under
+  # `quarz test --parallel` (divider#57).
+  override def self.serial? -> Bool = true
+
   include Divider::Testing::Assertions
 
   def with_repo(&: (Rotor::Repo) -> Void) -> Void
