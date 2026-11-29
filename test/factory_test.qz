@@ -198,6 +198,10 @@ end
 # Workers given factories ([Divider.factory]) against a server
 # (`PG::Testing`).
 class FactoryTest < Test::Case
+  # Its tests share PG_TEST_URL's server and tables when it is set: they
+  # run one at a time under `quarz test --parallel` (divider#57).
+  override def self.serial? -> Bool = true
+
   ALL = [FtTagged, FtTaggedSub, FtTaggedAgain, FtImplicit, FtImplicitSub, FtOptional, FtFlaky, FtPlain, FtFactoryRaises, FtPerformRaises, FtBase, FtTimed, FtBlocked]
 
   def with_repo(&: (Rotor::Repo, String) -> Void) -> Void

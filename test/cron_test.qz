@@ -18,6 +18,10 @@ end
 # Cron expressions, what is due when, and the ticks against a server:
 # one job per entry and minute, however many workers tick.
 class CronTest < Test::Case
+  # Its tests share PG_TEST_URL's server and tables when it is set: they
+  # run one at a time under `quarz test --parallel` (divider#57).
+  override def self.serial? -> Bool = true
+
   def due?(expr: String, t: Time) -> Bool = Divider::Cron.parse(expr).match?(t)
 
   def test_fields

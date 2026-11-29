@@ -36,6 +36,10 @@ end
 # The schema, enqueue (scheduling, priority, the notification at commit,
 # uniqueness) and cancel, against a server (`PG::Testing`).
 class QueueTest < Test::Case
+  # Its tests share PG_TEST_URL's server and tables when it is set: they
+  # run one at a time under `quarz test --parallel` (divider#57).
+  override def self.serial? -> Bool = true
+
   # (PG_TEST_URL's server is shared and kept between runs: the table is
   # dropped before and after.)
   def with_repo(&: (Rotor::Repo, String) -> Void) -> Void
