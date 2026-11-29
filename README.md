@@ -62,7 +62,7 @@ class SendWelcome < Divider::Job
 end
 
 class Cleanup < Divider::Job
-  def perform(job: Divider::Context) -> Void
+  override def perform(job: Divider::Context) -> Void
     job.repo.exec("DELETE FROM sessions WHERE expires_at < now()")
   end
 end
@@ -175,7 +175,7 @@ class Deliver < Divider::Job
   def initialize(@client: HTTP::Client)
   end
 
-  def perform(job: Divider::Context) -> Void
+  override def perform(job: Divider::Context) -> Void
     @client.get("https://example.com/ping")
   end
 end

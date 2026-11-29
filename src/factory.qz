@@ -27,7 +27,7 @@ class Factory
     made
   end
 
-  def inspect -> String = "#<Divider::Factory #{@job.name}>"
+  override def inspect -> String = "#<Divider::Factory #{@job.name}>"
 
   # :nodoc:
   # `factories` by their classes' names: `ArgumentError` for two of one
@@ -75,7 +75,7 @@ end
 #   def initialize(@notifier: Notifier)
 #   end
 #
-#   def perform(job: Divider::Context) -> Void
+#   override def perform(job: Divider::Context) -> Void
 #     @notifier.send("job #{job.id}")
 #   end
 # end

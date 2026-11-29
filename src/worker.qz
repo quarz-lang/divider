@@ -135,7 +135,7 @@ class Worker
 
   # The worker without its database's password: the node, the queues
   # and where the database is (host, port, database).
-  def inspect -> String
+  override def inspect -> String
     c = @config
     "#<Divider::Worker node: #{@node.inspect}, queues: #{@queues.inspect}, " +
       "database: #{"#{c.host}:#{c.port}/#{c.database || c.user}".inspect}>"

@@ -1,14 +1,14 @@
 require "test"
 
 class TtNote < Divider::Job
-  def perform(job: Divider::Context) -> Void
+  override def perform(job: Divider::Context) -> Void
     job.repo.exec("INSERT INTO tt_runs (job_id) VALUES ($1)", [job.id])
   end
 end
 
 # Enqueues a TtNote in a transaction of its own.
 class TtChain < Divider::Job
-  def perform(job: Divider::Context) -> Void
+  override def perform(job: Divider::Context) -> Void
     job.repo.transaction do |tx|
       TtNote.enqueue(tx)
       nil
@@ -19,14 +19,14 @@ end
 class TtOnceSnooze < Divider::Job
   unique
 
-  def perform(job: Divider::Context) -> Void
+  override def perform(job: Divider::Context) -> Void
     job.repo.exec("INSERT INTO tt_runs (job_id) VALUES ($1)", [job.id])
     raise Divider::Snooze.new(1.hour)
   end
 end
 
 class TtSnooze < Divider::Job
-  def perform(job: Divider::Context) -> Void
+  override def perform(job: Divider::Context) -> Void
     raise Divider::Snooze.new(1.hour)
   end
 end
@@ -47,7 +47,7 @@ class TtTagged < Divider::Job
   def initialize(@tag: String)
   end
 
-  def perform(job: Divider::Context) -> Void
+  override def perform(job: Divider::Context) -> Void
     job.repo.exec("INSERT INTO tt_tags (job_id, tag) VALUES ($1, $2)", [job.id, @tag])
   end
 end

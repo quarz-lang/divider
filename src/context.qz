@@ -5,7 +5,7 @@
 #
 # ```quarz no_run
 # class PurgeSessions < Divider::Job
-#   def perform(job: Divider::Context) -> Void
+#   override def perform(job: Divider::Context) -> Void
 #     job.repo.exec("DELETE FROM sessions WHERE expires_at < now()")
 #   end
 # end
@@ -54,5 +54,5 @@ class Context
     found.first? || false
   end
 
-  def inspect -> String = "#<Divider::Context #{@class_name} id=#{@id} attempt=#{@attempt}/#{@max_attempts}>"
+  override def inspect -> String = "#<Divider::Context #{@class_name} id=#{@id} attempt=#{@attempt}/#{@max_attempts}>"
 end

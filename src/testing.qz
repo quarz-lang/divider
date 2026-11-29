@@ -4,7 +4,7 @@
 #
 # ```quarz no_run
 # class Ping < Divider::Job
-#   def perform(job: Divider::Context) -> Void
+#   override def perform(job: Divider::Context) -> Void
 #     job.repo.exec("INSERT INTO pings DEFAULT VALUES")
 #   end
 # end
