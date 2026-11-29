@@ -110,7 +110,7 @@ abstract class Job
   #
   # ```quarz no_run
   # class Sync < Divider::Job
-  #   def self.retry_in(attempt: Int, error: Exception) -> Duration
+  #   override def self.retry_in(attempt: Int, error: Exception) -> Duration
   #     [10.seconds, 1.minute, 10.minutes][attempt - 1]? || 30.minutes
   #   end
   # end
