@@ -623,7 +623,7 @@ public def serve(database: String | PG::Config, *, jobs: Array[Type[Job]], queue
                  grace: Duration = 25.seconds, node: String? = nil, poll: Duration = 1.second,
                  on_error: (shareable (Exception, Context) -> Void)? = nil,
                  on_event: (shareable (Event) -> Void)? = nil, cron: Cron? = nil,
-                 factories: Array[Factory] = []) -> Void
+                 factories: Array[Factory] = [])
   worker = Worker.new(database, jobs: jobs, queues: queues, node: node, poll: poll, on_error: on_error, on_event: on_event, cron: cron,
                       factories: factories)
   Signal.trap(:TERM) { worker.shutdown(grace) }
