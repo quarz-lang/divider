@@ -34,7 +34,9 @@ class Runner
     start = PerformEvent.start(row)
     Trace.span("divider.perform", start, kind: :consumer, extract: Runner.extract(row.trace)) do |span|
       o = run_untraced(row)
-      span.set(start.with(outcome: o.kind.to_s, retry_in_ms: o.sql == Worker::FINISH_FAILED ? o.number : nil))
+      # (The job's exception was rescued into the outcome: its class goes
+      # in the payload, as a server's handler's does, never its message.)
+      span.set(start.with(outcome: o.kind.to_s, retry_in_ms: o.kind == :failed ? o.number : nil, error: o.error_class))
       o
     end
   end
@@ -108,7 +110,8 @@ class Runner
     err = error_json(row, e)
     # (Through `repo`: not behind the jobs' own statements.)
     requested = begin
-      Context.cancel_requested?(@repo, row.id)
+      # (divider's own statement: not traced.)
+      Trace.quiet { Context.cancel_requested?(@repo, row.id) }
     rescue StandardError
       false
     end
@@ -119,18 +122,18 @@ class Runner
     in Snooze => snooze
       Outcome.new(Worker::FINISH_SNOOZED, nil, snooze.delay.to_ms, :snoozed, ms, e.message)
     in Discard
-      Outcome.new(Worker::FINISH_DISCARDED, err, nil, :discarded, ms, e.message)
+      Outcome.new(Worker::FINISH_DISCARDED, err, nil, :discarded, ms, e.message, e.class.name)
     in ArgsError
       # (Not the job's choice, as a Discard is: a deploy broke its
       # arguments, which the operator hears of.)
       report(e, ctx)
-      Outcome.new(Worker::FINISH_DISCARDED, err, nil, :discarded, ms, e.message)
+      Outcome.new(Worker::FINISH_DISCARDED, err, nil, :discarded, ms, e.message, e.class.name)
     else
       report(e, ctx)
       if row.attempt >= row.max_attempts
-        Outcome.new(Worker::FINISH_DISCARDED, err, nil, :discarded, ms, e.message)
+        Outcome.new(Worker::FINISH_DISCARDED, err, nil, :discarded, ms, e.message, e.class.name)
       else
-        Outcome.new(Worker::FINISH_FAILED, err, retry_ms(row, ctx, e), :failed, ms, e.message)
+        Outcome.new(Worker::FINISH_FAILED, err, retry_ms(row, ctx, e), :failed, ms, e.message, e.class.name)
       end
     end
   end

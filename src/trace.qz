@@ -14,8 +14,9 @@ require "trace"
 # cron entry, or before tracing) has root attempts.
 #
 # divider's own statements (the fetch, the heartbeat and maintenance, the
-# cron claim, the outcome's write, the schema check) run in
-# `Trace.quiet`; a job's own operations are traced.
+# cron claim, the outcome's write, the schema check, and
+# `Divider::Testing.drain`'s) run in `Trace.quiet`; a job's own
+# operations are traced.
 #
 # **Never exported:** the job's arguments, its unique key, an error's
 # message.
@@ -51,11 +52,12 @@ end
 
 # What a `divider.perform` operation carries: the job's class, queue, id
 # and attempt (1, 2, …); after it, the outcome (`completed`, `failed`,
-# `snoozed`, `discarded`, `cancelled`) and, for a failed attempt, the
-# next attempt's delay. Never the arguments or the error's message: the
-# error's class is the operation's own (`Trace` gives the subscribers
-# what the attempt raised).
-data PerformEvent(job: String, queue: String, id: Int, attempt: Int, outcome: String?, retry_in_ms: Int?)
+# `snoozed`, `discarded`, `cancelled`), for a failed attempt the next
+# attempt's delay, and for a failed or discarded one the class of what
+# the job raised (`error`: the attempt rescued it, so `Trace` sees none).
+# Never the arguments or the error's message.
+data PerformEvent(job: String, queue: String, id: Int, attempt: Int, outcome: String?, retry_in_ms: Int?,
+                  error: String? = nil)
   include Trace::Payload
 
   def attributes -> Hash[String, Trace::Value]
@@ -65,6 +67,9 @@ data PerformEvent(job: String, queue: String, id: Int, attempt: Int, outcome: St
     end
     if (ms = retry_in_ms)
       h = h.put("retry_in_ms", ms)
+    end
+    if (e = error)
+      h = h.put("error", e)
     end
     h
   end

@@ -16,6 +16,14 @@ class TrArgs < Divider::Job
   end
 end
 
+# Runs a query of its own, through its repo.
+class TrQuery < Divider::Job
+  override def perform(job: Divider::Context) -> Void
+    job.repo.query("SELECT 41 + 1") { |r| r.int(0) }
+    nil
+  end
+end
+
 # Fails its first attempt, then completes.
 class TrFlaky < Divider::Job
   max_attempts 3
@@ -33,7 +41,7 @@ class TraceTest < Test::Case
   # Its tests share PG_TEST_URL's server and tables when it is set.
   override def self.serial? -> Bool = true
 
-  JOBS = [TrOk, TrFlaky, TrArgs]
+  JOBS = [TrOk, TrFlaky, TrArgs, TrQuery]
 
   def with_repo(&: (Rotor::Repo) -> Void) -> Void
     PG::Testing.with_cluster do |url|
@@ -112,6 +120,12 @@ class TraceTest < Test::Case
       assert_equal(["1 failed", "2 completed"], perf.map { |r| a = attrs(r.last); "#{a["attempt"]} #{a["outcome"]}" })
       assert_true(perf.all? { |r| r.parent == enq })
       assert_false((attrs(perf[0].last)["retry_in_ms"]? || "").empty?)
+      # The failed attempt says what the job raised: its class, never its
+      # message (the attempt rescued it, so the operation itself has no
+      # error).
+      assert_equal("ArgumentError", attrs(perf[0].last)["error"]?)
+      assert_nil(attrs(perf[1].last)["error"]?)
+      assert_nil(perf[0].error)
       records.each { |r| attrs(r.last).each_value { |v| assert_false(v.include?("secret"), r.name) } }
     end
   end
@@ -163,6 +177,30 @@ class TraceTest < Test::Case
       perf = named(records, "divider.perform")
       assert_equal(1, perf.size)
       assert_nil(perf[0].parent)
+    end
+  end
+
+  # plan M2: a job's own query is reported, as a child of its attempt,
+  # and divider's own statements (the drain's selection and claim, the
+  # outcome's write, the cancellation check) report nothing.
+  def test_a_job_s_query_is_traced_and_divider_s_are_not
+    with_repo do |repo|
+      records = Trace::Testing.record do
+        TrQuery.enqueue(repo)
+        assert_equal(1, Divider::Testing.drain(repo, jobs: JOBS))
+      end
+      perf = records.index { |r| r.name == "divider.perform" }
+      queries = named(records, "pg.query").map { |r| [r.parent, attrs(r.last)["statement"]? || "-"] }
+      statements = queries.map { |q| q[1] }
+      assert_true(statements.any? { |t| t.include?("SELECT 41 + 1") }, statements.inspect)
+      queries.each do |q|
+        if q[1].include?("SELECT 41 + 1")
+          assert_equal(perf, q[0])
+        else
+          # Only the enqueue's insert, a child of `divider.enqueue`.
+          assert_true(q[1].include?("INSERT INTO divider_jobs"), "an untraced statement was reported: #{q[1]}")
+        end
+      end
     end
   end
 

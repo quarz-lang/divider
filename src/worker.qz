@@ -595,7 +595,8 @@ end
 # How an attempt ended: the row's update (`error_json` and `number`, the
 # milliseconds of a snooze or a retry's delay, as it takes them), and the
 # event.
-data Outcome = (sql: String, error_json: String?, number: Int?, kind: Symbol, ms: Int?, message: String?)
+data Outcome = (sql: String, error_json: String?, number: Int?, kind: Symbol, ms: Int?, message: String?,
+                error_class: String? = nil)
 
 # :nodoc:
 # A job the worker fetched.
