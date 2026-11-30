@@ -21,9 +21,29 @@ module Queue
     if (faked = Testing.faked(job))
       return faked
     end
-    e, inserted = Queue.insert_row(repo, job)
+    # (Reported as `divider.enqueue` when something listens: the
+    # context goes in the row, `$9`.)
+    e, inserted = Trace.on? ? Queue.traced_insert_row(repo, job) : Queue.insert_row(repo, job, nil)
     Testing.inserted(repo, e, job) if inserted
     e
+  end
+
+  # :nodoc:
+  def self.traced_insert_row(repo: Rotor::Repo, job: New) -> [Enqueued, Bool]
+    start = EnqueueEvent.start(job, 1)
+    Trace.span("divider.enqueue", start, kind: :producer) do |span|
+      got = Queue.insert_row(repo, job, Queue.context(span))
+      span.set(start.with(id: got[0].id, duplicate: !got[1]))
+      got
+    end
+  end
+
+  # :nodoc:
+  # The context an operation's subscribers want a job to carry, as the
+  # row's `trace` (a JSON object of headers), or nil for none.
+  def self.context(span: Trace::Span) -> String?
+    h = span.inject
+    h.empty? ? nil : JSON.generate(h)
   end
 
   # Raises `ArgumentError` for scheduling `enqueue` refuses: both `at`
@@ -39,15 +59,14 @@ module Queue
 
   # The insertion itself: the job, and whether it was inserted (not a
   # live one of its unique key).
-  def self.insert_row(repo: Rotor::Repo, job: New) -> [Enqueued, Bool]
+  def self.insert_row(repo: Rotor::Repo, job: New, trace: String?) -> [Enqueued, Bool]
     p = job.priority
     delay = job.after
     after_ms = delay ? delay.to_ms : nil
     u = job.unique
     key = u ? Queue.key(repo, job, u) : nil
     3.times do
-      # (`$9`, the trace context: none until divider reports to `Trace`.)
-      trace: String? = nil
+      # (`$9`, the trace context.)
       found = Queue.inserting do
         repo.query(INSERT, [job.class_name, job.queue, job.args, p, job.at, after_ms, job.max_attempts, key, trace]) do |r|
           Enqueued.new(r.int(0), r.string(1).to_sym, r.time(2))
@@ -101,6 +120,10 @@ module Queue
   # statement; one notification for the queue. The jobs, in the order of
   # `args`: a live job of a unique key given instead of each that has one,
   # also one inserted earlier in the same call.
+  #
+  # Reported as one `divider.enqueue` for the call when something
+  # listens, every row carrying its context (one statement, one
+  # operation; each job's perform a child of it).
   def self.insert_all(repo: Rotor::Repo, job: New, args: Array[String]) -> Array[Enqueued]
     none: Array[Enqueued] = []
     return none if args.empty?
@@ -110,6 +133,20 @@ module Queue
     if (first = Testing.faked(news[0]))
       return [first] + news[1...news.size].map { |n| Testing.faked(n) || first }
     end
+    return Queue.insert_all_with(repo, job, args, news, nil) unless Trace.on?
+    Queue.traced_insert_all(repo, job, args, news)
+  end
+
+  # :nodoc:
+  def self.traced_insert_all(repo: Rotor::Repo, job: New, args: Array[String], news: Array[New]) -> Array[Enqueued]
+    start = EnqueueEvent.start(job, args.size)
+    Trace.span("divider.enqueue", start, kind: :producer) do |span|
+      Queue.insert_all_with(repo, job, args, news, Queue.context(span))
+    end
+  end
+
+  # :nodoc:
+  def self.insert_all_with(repo: Rotor::Repo, job: New, args: Array[String], news: Array[New], trace: String?) -> Array[Enqueued]
     unset: Enqueued? = nil
     out: Array[Enqueued?] = args.map { |_| unset }
     inserted: Array[Bool] = args.map { |_| false }
@@ -117,7 +154,7 @@ module Queue
     notify = false
     3.times do
       break if pending.empty?
-      rows = Queue.insert_rows(repo, job, pending.map { |i| args[i] })
+      rows = Queue.insert_rows(repo, job, pending.map { |i| args[i] }, trace)
       missing: Array[Int] = []
       keys: Array[String] = []
       rows.each_with_index do |row, j|
@@ -161,7 +198,7 @@ module Queue
 
   # One statement over `args`: for each, in order, the job inserted (nil
   # when a live job holds its key) and its unique key (nil without).
-  def self.insert_rows(repo: Rotor::Repo, job: New, args: Array[String]) -> Array[[Enqueued?, String?]]
+  def self.insert_rows(repo: Rotor::Repo, job: New, args: Array[String], trace: String?) -> Array[[Enqueued?, String?]]
     u = job.unique
     after_ms = job.after ? job.after.as(Duration).to_ms : nil
     params: Array[Object?] = [job.class_name, job.queue, args, job.priority, job.at, after_ms, job.max_attempts]
@@ -170,8 +207,7 @@ module Queue
       params = params + [JSON.generate(u.by), u.period_ms]
       key = Queue.key_sql("$1", "t.a::jsonb", "$8::jsonb", "$9::bigint")
     end
-    # (The trace context, last: none until divider reports to `Trace`.)
-    trace: String? = nil
+    # (The trace context, last: the same for every row of the call.)
     params = params + [trace]
     sql = "WITH input AS (SELECT t.a::jsonb AS j, t.ord, #{key} AS k FROM unnest($3::text[]) WITH ORDINALITY AS t(a, ord)), " +
           Queue.insert_all_sql("$#{params.size}::jsonb")

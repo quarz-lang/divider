@@ -382,8 +382,12 @@ class Worker
     starting = true
     while true
       begin
-        minute = repo.query("SELECT date_trunc('minute', now())") { |r| r.time(0) }[0]
-        cron.tick(repo, minute, starting)
+        # (divider's own statements, the claim included, are not traced:
+        # Trace.quiet, plan M2.)
+        Trace.quiet do
+          minute = repo.query("SELECT date_trunc('minute', now())") { |r| r.time(0) }[0]
+          cron.tick(repo, minute, starting)
+        end
         starting = false
       rescue StandardError => e
         STDERR.puts "divider: enqueueing the cron entries failed: #{e.class.name}: #{e.message}"
@@ -425,6 +429,12 @@ class Worker
   # then, on one node at a time (an advisory lock), the rescue of the
   # running jobs of nodes that stopped beating and the pruning.
   def maintain_once(repo: Rotor::Repo) -> Void
+    # (divider's own statements: not traced.)
+    Trace.quiet { maintain_quietly(repo) }
+  end
+
+  # :nodoc:
+  private def maintain_quietly(repo: Rotor::Repo) -> Void
     ids = @running.get
     unless ids.empty?
       repo.exec("UPDATE divider_jobs SET locked_at = now() WHERE state = 'running' AND node = $1 " +
@@ -458,8 +468,11 @@ class Worker
       # hand, to run or give back.)
       Task.uncancellable do
         Task.timeout(RECORD_LIMIT) do
-          repo.query(FETCH, [q, limit, @node, JSON.generate(@jobs.keys)]) do |r|
-            Fetched.new(r.int(0), r.string(1), r.string(2), r.string(3), r.int(4), r.int(5), r.time(6), r.time(7), r.string?(8))
+          # (divider's own statement: not traced.)
+          Trace.quiet do
+            repo.query(FETCH, [q, limit, @node, JSON.generate(@jobs.keys)]) do |r|
+              Fetched.new(r.int(0), r.string(1), r.string(2), r.string(3), r.int(4), r.int(5), r.time(6), r.time(7), r.string?(8))
+            end
           end
         end
       end
@@ -479,9 +492,11 @@ class Worker
   # found.
   def check_schema -> Void
     repo = Rotor::Repo.new(pool: @own)
-    found = repo.query("SELECT to_regclass('divider_jobs') IS NOT NULL, EXISTS (SELECT 1 FROM pg_attribute " +
-                       "WHERE attrelid = to_regclass('divider_jobs') AND attname = 'trace' AND NOT attisdropped)",
-                       Array[Object?].new) { |r| [r.bool(0), r.bool(1)] }
+    found = Trace.quiet do
+      repo.query("SELECT to_regclass('divider_jobs') IS NOT NULL, EXISTS (SELECT 1 FROM pg_attribute " +
+                 "WHERE attrelid = to_regclass('divider_jobs') AND attname = 'trace' AND NOT attisdropped)",
+                 Array[Object?].new) { |r| [r.bool(0), r.bool(1)] }
+    end
     table, column = found[0]
     raise Error.new(Migrations::MISSING_TABLES) unless table
     raise Error.new(Migrations::MISSING_TRACE) unless column

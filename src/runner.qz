@@ -23,7 +23,48 @@ class Runner
   # :nodoc:
   # Runs the job and tells how its attempt ended; raises `Task::Cancelled`
   # only when the worker cancelled it.
-  def run_attempt(row: Fetched) -> Outcome
+  #
+  # Reported as `divider.perform` when something listens
+  # ([PerformEvent]), with the context the job was enqueued under as its
+  # parent (`row.trace`), none for a job enqueued without one.
+  def run_attempt(row: Fetched) -> Outcome = Trace.on? ? traced_attempt(row) : run_untraced(row)
+
+  # :nodoc:
+  private def traced_attempt(row: Fetched) -> Outcome
+    start = PerformEvent.start(row)
+    Trace.span("divider.perform", start, kind: :consumer, extract: Runner.extract(row.trace)) do |span|
+      o = run_untraced(row)
+      span.set(start.with(outcome: o.kind.to_s, retry_in_ms: o.sql == Worker::FINISH_FAILED ? o.number : nil))
+      o
+    end
+  end
+
+  # :nodoc:
+  # A row's stored context as `extract` takes it: its string members;
+  # empty for none or for what is not a JSON object.
+  def self.extract(trace: String?) -> Hash[String, String]
+    out: Hash[String, String] = {}
+    t = trace
+    return out if t.nil?
+    begin
+      case JSON.parse(t)
+      in JSON::Value::Object(members:)
+        members.each do |k, v|
+          case v
+          in JSON::Value::String(value:) then out = out.put(k, value)
+          else nil
+          end
+        end
+      else nil
+      end
+    rescue JSON::ParseError
+      nil
+    end
+    out
+  end
+
+  # :nodoc:
+  private def run_untraced(row: Fetched) -> Outcome
     ctx = Context.new(row.id, row.class_name, row.queue, row.attempt, row.max_attempts, row.inserted_at, row.scheduled_at, @job_repo)
     started = Time.now
     begin
@@ -157,7 +198,8 @@ class Runner
     elsif error_json
       params = params + [error_json]
     end
-    @repo.query(o.sql + " RETURNING state", params) { |r| r.string(0) }.first?
+    # (divider's own statement: not traced.)
+    Trace.quiet { @repo.query(o.sql + " RETURNING state", params) { |r| r.string(0) }.first? }
   end
 
   # :nodoc:
@@ -174,7 +216,7 @@ class Runner
     Task.uncancellable do
       begin
         Task.timeout(Worker::RECORD_LIMIT) do
-          @repo.exec(Worker::FINISH_RELEASED, [row.id, @node, row.attempt])
+          Trace.quiet { @repo.exec(Worker::FINISH_RELEASED, [row.id, @node, row.attempt]) }
           nil
         end
       rescue StandardError => e
