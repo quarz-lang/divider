@@ -1,0 +1,81 @@
+require "trace"
+
+# What divider reports through the standard [Trace] module (`require
+# "trace"`), and exactly which attributes leave the process.
+#
+# | Name | Kind | Where | Payload |
+# |---|---|---|---|
+# | `divider.enqueue` | producer | [Job.enqueue] and the other enqueues (one operation for an `enqueue_all` call), around the insert | [EnqueueEvent] |
+# | `divider.perform` | consumer | a worker's attempt at a job, around the job and its outcome | [PerformEvent] |
+#
+# A job carries its enqueue's context in its row (`divider_jobs.trace`,
+# the headers the subscribers injected), so its attempts are children of
+# the enqueue, siblings of one another; a job enqueued without one (by a
+# cron entry, or before tracing) has root attempts.
+#
+# divider's own statements (the fetch, the heartbeat and maintenance, the
+# cron claim, the outcome's write, the schema check, and
+# `Divider::Testing.drain`'s) run in `Trace.quiet`; a job's own
+# operations are traced.
+#
+# **Never exported:** the job's arguments, its unique key, an error's
+# message.
+#
+# With nothing listening, each costs one [Trace.on?] check.
+
+# What a `divider.enqueue` operation carries: the job's class and queue,
+# how many jobs the call enqueues (1 for `enqueue`), the delay when it is
+# scheduled later, whether a unique key was used; after the insert
+# (`enqueue` only), the job's id and whether a live job of its key was
+# given instead (`duplicate`).
+data EnqueueEvent(job: String, queue: String, count: Int, scheduled_in_ms: Int?, unique: Bool, id: Int?, duplicate: Bool?)
+  include Trace::Payload
+
+  def attributes -> Hash[String, Trace::Value]
+    h: Hash[String, Trace::Value] = {"job" => job, "queue" => queue, "count" => count, "unique" => unique}
+    if (ms = scheduled_in_ms)
+      h = h.put("scheduled_in_ms", ms)
+    end
+    if (i = id)
+      h = h.put("id", i)
+    end
+    d = duplicate
+    h = h.put("duplicate", d) unless d.nil?
+    h
+  end
+
+  # :nodoc:
+  def self.start(job: Queue::New, count: Int) -> EnqueueEvent
+    EnqueueEvent.new(job.class_name, job.queue, count, job.after&.to_ms, !job.unique.nil?, nil, nil)
+  end
+end
+
+# What a `divider.perform` operation carries: the job's class, queue, id
+# and attempt (1, 2, …); after it, the outcome (`completed`, `failed`,
+# `snoozed`, `discarded`, `cancelled`), for a failed attempt the next
+# attempt's delay, and for a failed or discarded one the class of what
+# the job raised (`error`: the attempt rescued it, so `Trace` sees none).
+# Never the arguments or the error's message.
+data PerformEvent(job: String, queue: String, id: Int, attempt: Int, outcome: String?, retry_in_ms: Int?,
+                  error: String? = nil)
+  include Trace::Payload
+
+  def attributes -> Hash[String, Trace::Value]
+    h: Hash[String, Trace::Value] = {"job" => job, "queue" => queue, "id" => id, "attempt" => attempt}
+    if (o = outcome)
+      h = h.put("outcome", o)
+    end
+    if (ms = retry_in_ms)
+      h = h.put("retry_in_ms", ms)
+    end
+    if (e = error)
+      h = h.put("error", e)
+    end
+    h
+  end
+
+  # :nodoc:
+  def self.start(row: Fetched) -> PerformEvent
+    PerformEvent.new(row.class_name, row.queue, row.id, row.attempt, nil, nil)
+  end
+end

@@ -1,0 +1,213 @@
+require "test"
+require "trace"
+
+class TrOk < Divider::Job
+  override def perform(job: Divider::Context) -> Void
+    nil
+  end
+end
+
+# A job with arguments, which no attribute may show.
+class TrArgs < Divider::Job
+  data Args = (word: String)
+  job_args Args
+
+  def perform(args: Args, job: Divider::Context) -> Void
+  end
+end
+
+# Runs a query of its own, through its repo.
+class TrQuery < Divider::Job
+  override def perform(job: Divider::Context) -> Void
+    job.repo.query("SELECT 41 + 1") { |r| r.int(0) }
+    nil
+  end
+end
+
+# Fails its first attempt, then completes.
+class TrFlaky < Divider::Job
+  max_attempts 3
+
+  override def perform(job: Divider::Context) -> Void
+    raise ArgumentError.new("secret #{job.attempt}") if job.attempt == 1
+    nil
+  end
+end
+
+# divider's operations through Trace (src/trace.qz), recorded with
+# Trace::Testing: the enqueue, the context the row carries, each attempt
+# as a child of the enqueue, and nothing of the arguments.
+class TraceTest < Test::Case
+  # Its tests share PG_TEST_URL's server and tables when it is set.
+  override def self.serial? -> Bool = true
+
+  JOBS = [TrOk, TrFlaky, TrArgs, TrQuery]
+
+  def with_repo(&: (Rotor::Repo) -> Void) -> Void
+    PG::Testing.with_cluster do |url|
+      PG::Pool.open(url, 2) do |pool|
+        repo = Rotor::Repo.new(pool: pool)
+        TraceTest.reset(repo)
+        begin
+          Rotor::Migrator.new(repo, Divider::Migrations.all, table: "divider_tr_versions").migrate
+          yield repo
+        ensure
+          TraceTest.reset(repo)
+        end
+      end
+    end
+  rescue PG::Testing::Unavailable => e
+    omit(e.message)
+  end
+
+  def self.reset(repo: Rotor::Repo) -> Void
+    repo.exec("DROP TABLE IF EXISTS divider_jobs, divider_cron, divider_tr_versions")
+  end
+
+  def attrs(p: Trace::Payload) -> Hash[String, String]
+    out: Hash[String, String] = {}
+    p.attributes.each { |k, v| out = out.put(k, v.to_s) }
+    out
+  end
+
+  def named(records: Array[Trace::Testing::Record], name: String) -> Array[Trace::Testing::Record]
+    records.select { |r| r.name == name }
+  end
+
+  def trace_of(repo: Rotor::Repo, id: Int) -> String?
+    repo.query("SELECT trace::text FROM divider_jobs WHERE id = $1", [id]) { |r| r.string?(0) }[0]
+  end
+
+  # An enqueue and its perform: the row carries the enqueue's context,
+  # and the attempt is its child.
+  def test_enqueue_then_perform
+    with_repo do |repo|
+      id = 0
+      records = Trace::Testing.record do
+        id = TrArgs.enqueue(repo: repo, word: "secret-arg").id
+        assert_equal(1, Divider::Testing.drain(repo, jobs: JOBS))
+      end
+      enq = named(records, "divider.enqueue")
+      assert_equal(1, enq.size)
+      assert_equal(:producer, enq[0].kind)
+      a = attrs(enq[0].last)
+      assert_equal(["TrArgs", "default", id.to_s, "false", "false", "1"], [a["job"], a["queue"], a["id"], a["unique"], a["duplicate"], a["count"]])
+      perf = named(records, "divider.perform")
+      assert_equal(1, perf.size)
+      assert_equal(:consumer, perf[0].kind)
+      assert_equal(records.index { |r| r.name == "divider.enqueue" }, perf[0].parent)
+      p = attrs(perf[0].last)
+      assert_equal(["TrArgs", id.to_s, "1", "completed"], [p["job"], p["id"], p["attempt"], p["outcome"]])
+      # The arguments leave nothing in any attribute.
+      records.each { |r| attrs(r.last).each_value { |v| assert_false(v.include?("secret"), r.name) } }
+      # The row's context: the recorder's header.
+      assert_true((trace_of(repo, id) || "").include?("x-trace-test"))
+    end
+  end
+
+  # A retried job: two attempts, siblings under the enqueue; the failed
+  # one with its outcome and the next delay, never the error's message.
+  def test_a_retried_job
+    with_repo do |repo|
+      records = Trace::Testing.record do
+        id = TrFlaky.enqueue(repo).id
+        assert_equal(1, Divider::Testing.drain(repo, jobs: JOBS))
+        repo.exec("UPDATE divider_jobs SET scheduled_at = now() WHERE id = $1", [id])
+        assert_equal(1, Divider::Testing.drain(repo, jobs: JOBS))
+      end
+      enq = records.index { |r| r.name == "divider.enqueue" }
+      perf = named(records, "divider.perform")
+      assert_equal(["1 failed", "2 completed"], perf.map { |r| a = attrs(r.last); "#{a["attempt"]} #{a["outcome"]}" })
+      assert_true(perf.all? { |r| r.parent == enq })
+      assert_false((attrs(perf[0].last)["retry_in_ms"]? || "").empty?)
+      # The failed attempt says what the job raised: its class, never its
+      # message (the attempt rescued it, so the operation itself has no
+      # error).
+      assert_equal("ArgumentError", attrs(perf[0].last)["error"]?)
+      assert_nil(attrs(perf[1].last)["error"]?)
+      assert_nil(perf[0].error)
+      records.each { |r| attrs(r.last).each_value { |v| assert_false(v.include?("secret"), r.name) } }
+    end
+  end
+
+  # An enqueue in a transaction rolled back: the enqueue was reported, and
+  # no attempt follows.
+  def test_an_enqueue_rolled_back
+    with_repo do |repo|
+      records = Trace::Testing.record do
+        assert_raise(ArgumentError) do
+          repo.transaction do |tx|
+            TrOk.enqueue(tx)
+            raise ArgumentError.new("undo")
+          end
+        end
+        assert_equal(0, Divider::Testing.drain(repo, jobs: JOBS))
+      end
+      assert_equal(1, named(records, "divider.enqueue").size)
+      assert_equal(0, named(records, "divider.perform").size)
+    end
+  end
+
+  # enqueue_all: one operation for the call, every row carrying its
+  # context; each attempt its child.
+  def test_enqueue_all_is_one_operation
+    with_repo do |repo|
+      records = Trace::Testing.record do
+        jobs = TrArgs.enqueue_all(repo: repo, args: ["a", "b", "c"].map { |w| TrArgs::Args.new(w) })
+        traces = jobs.map { |j| trace_of(repo, j.id) || "-" }
+        assert_equal(1, traces.uniq.size)
+        assert_false(traces[0] == "-")
+        assert_equal(3, Divider::Testing.drain(repo, jobs: JOBS))
+      end
+      enq = named(records, "divider.enqueue")
+      assert_equal(1, enq.size)
+      assert_equal("3", attrs(enq[0].last)["count"])
+      i = records.index { |r| r.name == "divider.enqueue" }
+      assert_equal("#{i} #{i} #{i}", named(records, "divider.perform").map { |r| r.parent.to_s }.join(" "))
+    end
+  end
+
+  # Nothing listening: the row carries no context, and an attempt of such
+  # a job is a root.
+  def test_no_context_without_a_subscriber
+    with_repo do |repo|
+      id = TrOk.enqueue(repo).id
+      assert_nil(trace_of(repo, id))
+      records = Trace::Testing.record { Divider::Testing.drain(repo, jobs: JOBS) }
+      perf = named(records, "divider.perform")
+      assert_equal(1, perf.size)
+      assert_nil(perf[0].parent)
+    end
+  end
+
+  # plan M2: a job's own query is reported, as a child of its attempt,
+  # and divider's own statements (the drain's selection and claim, the
+  # outcome's write, the cancellation check) report nothing.
+  def test_a_job_s_query_is_traced_and_divider_s_are_not
+    with_repo do |repo|
+      records = Trace::Testing.record do
+        TrQuery.enqueue(repo)
+        assert_equal(1, Divider::Testing.drain(repo, jobs: JOBS))
+      end
+      perf = records.index { |r| r.name == "divider.perform" }
+      queries = named(records, "pg.query").map { |r| [r.parent, attrs(r.last)["statement"]? || "-"] }
+      statements = queries.map { |q| q[1] }
+      assert_true(statements.any? { |t| t.include?("SELECT 41 + 1") }, statements.inspect)
+      queries.each do |q|
+        if q[1].include?("SELECT 41 + 1")
+          assert_equal(perf, q[0])
+        else
+          # Only the enqueue's insert, a child of `divider.enqueue`.
+          assert_true(q[1].include?("INSERT INTO divider_jobs"), "an untraced statement was reported: #{q[1]}")
+        end
+      end
+    end
+  end
+
+  def test_extract_of_a_stored_context
+    assert_equal({"traceparent" => "x"}, Divider::Runner.extract("{\"traceparent\": \"x\", \"n\": 1}"))
+    assert_equal(Hash[String, String].new, Divider::Runner.extract(nil))
+    assert_equal(Hash[String, String].new, Divider::Runner.extract("[1]"))
+    assert_equal(Hash[String, String].new, Divider::Runner.extract("not json"))
+  end
+end

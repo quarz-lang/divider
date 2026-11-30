@@ -103,9 +103,12 @@ module Testing
     by_name: Hash[String, Type[Job]] = {}
     jobs.each { |j| by_name = by_name.put(j.name, j) }
     made = Factory.index(factories, by_name)
-    ids = repo.query("SELECT id FROM divider_jobs WHERE state IN ('available', 'scheduled', 'failed') AND scheduled_at <= now() " +
-                     "AND cancelled_at IS NULL AND class IN (SELECT jsonb_array_elements_text($1::jsonb)) ORDER BY priority, scheduled_at, id",
-                     [JSON.generate(by_name.keys)]) { |r| r.int(0) }
+    # (divider's own statements: not traced, as a worker's are not.)
+    ids = Trace.quiet do
+      repo.query("SELECT id FROM divider_jobs WHERE state IN ('available', 'scheduled', 'failed') AND scheduled_at <= now() " +
+                 "AND cancelled_at IS NULL AND class IN (SELECT jsonb_array_elements_text($1::jsonb)) ORDER BY priority, scheduled_at, id",
+                 [JSON.generate(by_name.keys)]) { |r| r.int(0) }
+    end
     ids.count { |id| Testing.run_one(repo, id, by_name, made) }
   end
 
@@ -229,8 +232,12 @@ module Testing
   # :nodoc:
   # Runs the job `id` if it can be run now: whether it ran.
   def self.run_one(repo: Rotor::Repo, id: Int, jobs: Hash[String, Type[Job]], factories: Hash[String, Factory]) -> Bool
-    rows = repo.query(CLAIM, [id, NODE]) do |r|
-      Fetched.new(r.int(0), r.string(1), r.string(2), r.string(3), r.int(4), r.int(5), r.time(6), r.time(7))
+    rows = Trace.quiet do
+      repo.query(CLAIM, [id, NODE]) do |r|
+        # (With the row's trace context: a drained job's perform is a child
+        # of its enqueue, as a worker's is.)
+        Fetched.new(r.int(0), r.string(1), r.string(2), r.string(3), r.int(4), r.int(5), r.time(6), r.time(7), r.string?(8))
+      end
     end
     row = rows.first?
     return false if row.nil?
@@ -245,5 +252,5 @@ module Testing
   # :nodoc:
   CLAIM = "UPDATE divider_jobs SET state = 'running', node = $2, locked_at = now(), attempt = attempt + 1 " +
           "WHERE id = $1 AND state IN ('available', 'scheduled', 'failed') AND cancelled_at IS NULL " +
-          "RETURNING id, class, queue, args::text, attempt, max_attempts, inserted_at, scheduled_at"
+          "RETURNING id, class, queue, args::text, attempt, max_attempts, inserted_at, scheduled_at, trace::text"
 end
