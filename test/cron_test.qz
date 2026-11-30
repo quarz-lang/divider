@@ -5,7 +5,7 @@ class CtTick < Divider::Job
 end
 
 class CtCount < Divider::Job
-  override def perform(job: Divider::Context) -> Void
+  override def perform(job: Divider::Context)
     job.repo.exec("INSERT INTO ct_runs (job_id) VALUES ($1)", [job.id])
   end
 end
@@ -82,7 +82,7 @@ class CronTest < Test::Case
     assert_equal("CtTick", cron.entries[1].job.name)
   end
 
-  def with_repo(&: (Rotor::Repo, String) -> Void) -> Void
+  def with_repo(&: (Rotor::Repo, String) -> Void)
     PG::Testing.with_cluster do |url|
       PG::Pool.open(url, 2) do |pool|
         repo = Rotor::Repo.new(pool: pool)
@@ -100,7 +100,7 @@ class CronTest < Test::Case
     omit(e.message)
   end
 
-  def self.reset(repo: Rotor::Repo) -> Void
+  def self.reset(repo: Rotor::Repo)
     repo.exec("DROP TABLE IF EXISTS divider_jobs, divider_cron, divider_ct_versions, ct_runs")
   end
 

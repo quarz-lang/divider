@@ -3,7 +3,7 @@ require "test"
 # (Each job notes its run in `wt_runs`, whose key refuses a second run of
 # one job.)
 class WtCount < Divider::Job
-  override def perform(job: Divider::Context) -> Void
+  override def perform(job: Divider::Context)
     job.repo.exec("INSERT INTO wt_runs (job_id, attempt) VALUES ($1, $2)", [job.id, job.attempt])
   end
 end
@@ -11,26 +11,26 @@ end
 class WtFail < Divider::Job
   max_attempts 2
 
-  override def perform(job: Divider::Context) -> Void
+  override def perform(job: Divider::Context)
     raise ArgumentError.new("boom #{job.attempt}")
   end
 end
 
 class WtDiscard < Divider::Job
-  override def perform(job: Divider::Context) -> Void
+  override def perform(job: Divider::Context)
     raise Divider::Discard.new("not wanted")
   end
 end
 
 # divider#43: a message holding U+0000, which jsonb refuses as `\u0000`.
 class WtDiscardNul < Divider::Job
-  override def perform(job: Divider::Context) -> Void
+  override def perform(job: Divider::Context)
     raise Divider::Discard.new("bad\u0000address")
   end
 end
 
 class WtSnooze < Divider::Job
-  override def perform(job: Divider::Context) -> Void
+  override def perform(job: Divider::Context)
     raise Divider::Snooze.new(1.hour)
   end
 end
@@ -38,14 +38,14 @@ end
 class WtSlow < Divider::Job
   timeout 100.ms
 
-  override def perform(job: Divider::Context) -> Void
+  override def perform(job: Divider::Context)
     Task.sleep(5.seconds)
   end
 end
 
 # Runs until its cancellation is asked for.
 class WtLong < Divider::Job
-  override def perform(job: Divider::Context) -> Void
+  override def perform(job: Divider::Context)
     200.times do
       raise Divider::Cancelled.new("asked to stop") if job.cancel_requested?
       Task.sleep(50.ms)
@@ -55,14 +55,14 @@ end
 
 # Runs until the worker cancels it.
 class WtBlock < Divider::Job
-  override def perform(job: Divider::Context) -> Void
+  override def perform(job: Divider::Context)
     Task.sleep(30.seconds)
   end
 end
 
 # Finishes in spite of a cancellation request.
 class WtFinish < Divider::Job
-  override def perform(job: Divider::Context) -> Void
+  override def perform(job: Divider::Context)
     50.times do
       break if job.cancel_requested?
       Task.sleep(50.ms)
@@ -75,7 +75,7 @@ end
 
 # Runs for a while (several nodes share them).
 class WtShared < Divider::Job
-  override def perform(job: Divider::Context) -> Void
+  override def perform(job: Divider::Context)
     Task.sleep(20.ms)
     job.repo.exec("INSERT INTO wt_runs (job_id, attempt) VALUES ($1, $2)", [job.id, job.attempt])
   end
@@ -83,7 +83,7 @@ end
 
 # Lets a cancellation of its own escape: an await of a cancelled task.
 class WtAwait < Divider::Job
-  override def perform(job: Divider::Context) -> Void
+  override def perform(job: Divider::Context)
     t = Task.spawn { Task.sleep(10.seconds) }
     t.cancel
     t.await
@@ -92,13 +92,13 @@ end
 
 # Runs for three seconds.
 class WtTwo < Divider::Job
-  override def perform(job: Divider::Context) -> Void
+  override def perform(job: Divider::Context)
     Task.sleep(3.seconds)
   end
 end
 
 class WtArgsError < Divider::Job
-  override def perform(job: Divider::Context) -> Void
+  override def perform(job: Divider::Context)
     raise Divider::ArgsError.new("the arguments do not fit")
   end
 end
@@ -106,12 +106,12 @@ end
 class WtTyped < Divider::Job
   data Args = (n: Int, token: String)
   job_args Args
-  def perform(args: Args, job: Divider::Context) -> Void
+  def perform(args: Args, job: Divider::Context)
   end
 end
 
 class WtSnoozeNow < Divider::Job
-  override def perform(job: Divider::Context) -> Void
+  override def perform(job: Divider::Context)
     raise Divider::Snooze.new(0.seconds)
   end
 end
@@ -125,7 +125,7 @@ class WtRetry < Divider::Job
     error.message == "retry #{attempt}" ? (attempt * 1000).seconds : 1.second
   end
 
-  override def perform(job: Divider::Context) -> Void
+  override def perform(job: Divider::Context)
     raise ArgumentError.new("retry #{job.attempt}")
   end
 end
@@ -135,7 +135,7 @@ class WtRetryNegative < Divider::Job
 
   override def self.retry_in(attempt: Int, error: Exception) -> Duration = -5.seconds
 
-  override def perform(job: Divider::Context) -> Void
+  override def perform(job: Divider::Context)
     raise ArgumentError.new("negative")
   end
 end
@@ -145,14 +145,14 @@ class WtRetryRaises < Divider::Job
     raise ArgumentError.new("no delay")
   end
 
-  override def perform(job: Divider::Context) -> Void
+  override def perform(job: Divider::Context)
     raise ArgumentError.new("raises")
   end
 end
 
 # Holds a connection of the jobs' pool for 1.5 seconds.
 class WtHold < Divider::Job
-  override def perform(job: Divider::Context) -> Void
+  override def perform(job: Divider::Context)
     job.repo.transaction do |tx|
       tx.exec("SELECT 1")
       Task.sleep(1500.ms)
@@ -161,7 +161,7 @@ class WtHold < Divider::Job
 end
 
 class WtQuick < Divider::Job
-  override def perform(job: Divider::Context) -> Void
+  override def perform(job: Divider::Context)
     Task.sleep(5.ms)
   end
 end
@@ -176,7 +176,7 @@ class WorkerTest < Test::Case
 
   ALL = [WtCount, WtFail, WtDiscard, WtDiscardNul, WtSnooze, WtSlow, WtLong, WtBlock, WtFinish, WtNoPerform, WtShared, WtAwait, WtTwo, WtArgsError, WtTyped, WtQuick, WtSnoozeNow, WtRetry, WtRetryNegative, WtRetryRaises, WtHold]
 
-  def with_repo(&: (Rotor::Repo, String) -> Void) -> Void
+  def with_repo(&: (Rotor::Repo, String) -> Void)
     PG::Testing.with_cluster do |url|
       PG::Pool.open(url, 2) do |pool|
         repo = Rotor::Repo.new(pool: pool)
@@ -194,7 +194,7 @@ class WorkerTest < Test::Case
     omit(e.message)
   end
 
-  def self.reset(repo: Rotor::Repo) -> Void
+  def self.reset(repo: Rotor::Repo)
     repo.exec("DROP TABLE IF EXISTS divider_jobs, divider_cron, divider_wt_versions, wt_runs")
   end
 
@@ -212,7 +212,7 @@ class WorkerTest < Test::Case
   end
 
   # Waits (at most 10 seconds) until the job `id` is in `want`.
-  def wait_state(repo: Rotor::Repo, id: Int, want: String) -> Void
+  def wait_state(repo: Rotor::Repo, id: Int, want: String)
     200.times do
       break if state(repo, id) == want
       Task.sleep(50.ms)
@@ -221,7 +221,7 @@ class WorkerTest < Test::Case
 
   # Runs `w` until `done` holds (at most 20 seconds), then shuts it down
   # with `grace`.
-  def run_until(w: Divider::Worker, grace: Duration? = 5.seconds, &done: () -> Bool) -> Void
+  def run_until(w: Divider::Worker, grace: Duration? = 5.seconds, &done: () -> Bool)
     t = Task.spawn { w.run }
     begin
       400.times do

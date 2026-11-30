@@ -23,7 +23,7 @@ class FtTagged < Divider::Job
   def initialize(@deps: FtDeps)
   end
 
-  override def perform(job: Divider::Context) -> Void
+  override def perform(job: Divider::Context)
     job.repo.exec("INSERT INTO ft_runs (job_id, attempt, tag) VALUES ($1, $2, $3)", [job.id, job.attempt, @deps.tag])
   end
 end
@@ -40,7 +40,7 @@ class FtFlaky < Divider::Job
 
   override def self.retry_in(attempt: Int, error: Exception) -> Duration = 0.seconds
 
-  override def perform(job: Divider::Context) -> Void
+  override def perform(job: Divider::Context)
     raise ArgumentError.new("first") if job.attempt == 1
     job.repo.exec("INSERT INTO ft_runs (job_id, attempt, tag) VALUES ($1, $2, $3)", [job.id, job.attempt, @deps.tag])
   end
@@ -64,7 +64,7 @@ class FtImplicit < Divider::Job
   def initialize(@deps: FtDeps)
   end
 
-  override def perform(job: Divider::Context) -> Void
+  override def perform(job: Divider::Context)
     job.repo.exec("INSERT INTO ft_runs (job_id, attempt, tag) VALUES ($1, $2, $3)", [job.id, job.attempt, "implicit #{@deps.tag}"])
   end
 end
@@ -85,7 +85,7 @@ abstract class FtAbstractDeps < Divider::Job
 end
 
 class FtConcreteDeps < FtAbstractDeps
-  override def perform(job: Divider::Context) -> Void
+  override def perform(job: Divider::Context)
   end
 end
 
@@ -98,7 +98,7 @@ class FtKeywordDefault < Divider::Job
     @tag = tag
   end
 
-  override def perform(job: Divider::Context) -> Void
+  override def perform(job: Divider::Context)
   end
 end
 
@@ -112,7 +112,7 @@ class FtOverloads < Divider::Job
     @tag = "none"
   end
 
-  override def perform(job: Divider::Context) -> Void
+  override def perform(job: Divider::Context)
   end
 end
 
@@ -127,7 +127,7 @@ class FtBlockInit < Divider::Job
     @tag = make.call
   end
 
-  override def perform(job: Divider::Context) -> Void
+  override def perform(job: Divider::Context)
   end
 end
 
@@ -138,14 +138,14 @@ class FtOptional < Divider::Job
   def initialize(@tag: String = "new")
   end
 
-  override def perform(job: Divider::Context) -> Void
+  override def perform(job: Divider::Context)
     job.repo.exec("INSERT INTO ft_runs (job_id, attempt, tag) VALUES ($1, $2, $3)", [job.id, job.attempt, @tag])
   end
 end
 
 # Without a factory: made with `new`.
 class FtPlain < Divider::Job
-  override def perform(job: Divider::Context) -> Void
+  override def perform(job: Divider::Context)
     job.repo.exec("INSERT INTO ft_runs (job_id, attempt, tag) VALUES ($1, $2, 'new')", [job.id, job.attempt])
   end
 end
@@ -156,7 +156,7 @@ class FtFactoryRaises < Divider::Job
 
   override def self.retry_in(attempt: Int, error: Exception) -> Duration = 0.seconds
 
-  override def perform(job: Divider::Context) -> Void
+  override def perform(job: Divider::Context)
   end
 end
 
@@ -165,7 +165,7 @@ class FtPerformRaises < Divider::Job
 
   override def self.retry_in(attempt: Int, error: Exception) -> Duration = 0.seconds
 
-  override def perform(job: Divider::Context) -> Void
+  override def perform(job: Divider::Context)
     raise ArgumentError.new("boom")
   end
 end
@@ -174,7 +174,7 @@ end
 class FtBase < Divider::Job
   max_attempts 1
 
-  override def perform(job: Divider::Context) -> Void
+  override def perform(job: Divider::Context)
   end
 end
 
@@ -186,12 +186,12 @@ class FtTimed < Divider::Job
   timeout 100.ms
   max_attempts 1
 
-  override def perform(job: Divider::Context) -> Void
+  override def perform(job: Divider::Context)
   end
 end
 
 class FtBlocked < Divider::Job
-  override def perform(job: Divider::Context) -> Void
+  override def perform(job: Divider::Context)
   end
 end
 
@@ -204,7 +204,7 @@ class FactoryTest < Test::Case
 
   ALL = [FtTagged, FtTaggedSub, FtTaggedAgain, FtImplicit, FtImplicitSub, FtOptional, FtFlaky, FtPlain, FtFactoryRaises, FtPerformRaises, FtBase, FtTimed, FtBlocked]
 
-  def with_repo(&: (Rotor::Repo, String) -> Void) -> Void
+  def with_repo(&: (Rotor::Repo, String) -> Void)
     PG::Testing.with_cluster do |url|
       PG::Pool.open(url, 2) do |pool|
         repo = Rotor::Repo.new(pool: pool)
@@ -222,7 +222,7 @@ class FactoryTest < Test::Case
     omit(e.message)
   end
 
-  def self.reset(repo: Rotor::Repo) -> Void
+  def self.reset(repo: Rotor::Repo)
     repo.exec("DROP TABLE IF EXISTS divider_jobs, divider_cron, divider_ft_versions, ft_runs")
   end
 
@@ -252,7 +252,7 @@ class FactoryTest < Test::Case
                         on_event: ->(ev: Divider::Event) { events&.try_send("#{ev.class_name} #{ev.attempt} #{ev.kind}"); nil })
   end
 
-  def run_until(w: Divider::Worker, grace: Duration? = 5.seconds, &done: () -> Bool) -> Void
+  def run_until(w: Divider::Worker, grace: Duration? = 5.seconds, &done: () -> Bool)
     t = Task.spawn { w.run }
     begin
       400.times do

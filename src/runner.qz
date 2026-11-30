@@ -156,7 +156,7 @@ class Runner
   # Writes how the attempt ended (out of reach of a cancellation, for at
   # most `Worker::RECORD_LIMIT`: a row left `running` is rescued later), then
   # tells `on_event`.
-  def record(row: Fetched, o: Outcome) -> Void
+  def record(row: Fetched, o: Outcome)
     written = Task.uncancellable do
       begin
         Task.timeout(Worker::RECORD_LIMIT) do
@@ -215,7 +215,7 @@ class Runner
   # :nodoc:
   # Gives `row` back after the worker cancelled its attempt: `available`
   # with the attempt not counted, or `cancelled` when that was asked.
-  def release(row: Fetched) -> Void
+  def release(row: Fetched)
     Task.uncancellable do
       begin
         Task.timeout(Worker::RECORD_LIMIT) do
@@ -227,7 +227,6 @@ class Runner
         nil
       end
     end
-    nil
   end
 
   # :nodoc:
@@ -244,7 +243,7 @@ class Runner
 
   # :nodoc:
   # `on_error`, or the error on standard error.
-  def report(e: Exception, ctx: Context) -> Void
+  def report(e: Exception, ctx: Context)
     if (h = @on_error)
       begin
         h.call(e, ctx)
@@ -258,7 +257,7 @@ class Runner
   end
 
   # :nodoc:
-  def emit(kind: Symbol, row: Fetched, ms: Int?, error: String?) -> Void
+  def emit(kind: Symbol, row: Fetched, ms: Int?, error: String?)
     h = @on_event
     return if h.nil?
     begin

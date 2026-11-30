@@ -51,13 +51,12 @@ module Queue
 
   # Raises `ArgumentError` for scheduling `enqueue` refuses: both `at`
   # and `after`, a priority outside 0 to 9, a negative `after`.
-  def self.check(job: New) -> Void
+  def self.check(job: New)
     raise ArgumentError.new("enqueue takes at: or after:, not both") if job.at && job.after
     p = job.priority
     raise ArgumentError.new("a priority is 0 to 9, not #{p}") if p < 0 || p > 9
     delay = job.after
     raise ArgumentError.new("after: is not negative, not #{delay}") if delay && delay.to_ms < 0
-    nil
   end
 
   # The insertion itself: the job, and whether it was inserted (not a

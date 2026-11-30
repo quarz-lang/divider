@@ -2,8 +2,7 @@ require "test"
 require "trace"
 
 class TrOk < Divider::Job
-  override def perform(job: Divider::Context) -> Void
-    nil
+  override def perform(job: Divider::Context)
   end
 end
 
@@ -12,15 +11,14 @@ class TrArgs < Divider::Job
   data Args = (word: String)
   job_args Args
 
-  def perform(args: Args, job: Divider::Context) -> Void
+  def perform(args: Args, job: Divider::Context)
   end
 end
 
 # Runs a query of its own, through its repo.
 class TrQuery < Divider::Job
-  override def perform(job: Divider::Context) -> Void
+  override def perform(job: Divider::Context)
     job.repo.query("SELECT 41 + 1") { |r| r.int(0) }
-    nil
   end
 end
 
@@ -28,9 +26,8 @@ end
 class TrFlaky < Divider::Job
   max_attempts 3
 
-  override def perform(job: Divider::Context) -> Void
+  override def perform(job: Divider::Context)
     raise ArgumentError.new("secret #{job.attempt}") if job.attempt == 1
-    nil
   end
 end
 
@@ -43,7 +40,7 @@ class TraceTest < Test::Case
 
   JOBS = [TrOk, TrFlaky, TrArgs, TrQuery]
 
-  def with_repo(&: (Rotor::Repo) -> Void) -> Void
+  def with_repo(&: (Rotor::Repo) -> Void)
     PG::Testing.with_cluster do |url|
       PG::Pool.open(url, 2) do |pool|
         repo = Rotor::Repo.new(pool: pool)
@@ -60,7 +57,7 @@ class TraceTest < Test::Case
     omit(e.message)
   end
 
-  def self.reset(repo: Rotor::Repo) -> Void
+  def self.reset(repo: Rotor::Repo)
     repo.exec("DROP TABLE IF EXISTS divider_jobs, divider_cron, divider_tr_versions")
   end
 

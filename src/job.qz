@@ -25,7 +25,7 @@ abstract class Job
   # tells of the attempt (`job.repo` for its queries). Returning ends the
   # job `completed`; [Divider::Discard] discards it, [Divider::Snooze]
   # puts it off, any other exception fails the attempt.
-  def perform(job: Context) -> Void
+  def perform(job: Context)
     raise NotImplementedError.new("#{self.class.name} defines no `perform(job: Divider::Context)`")
   end
 
@@ -49,7 +49,7 @@ abstract class Job
   # the class's `initialize` ("does not take the arguments of `new` in
   # `Divider::Job.new_job`"). It comes once in a class; a subclass of the
   # class inherits it.
-  static def self.needs_factory -> Void
+  static def self.needs_factory
     declared = statement_values[String](:divider_needs_factory)
     raise ArgumentError.new("#{self.name} declares `needs_factory` twice") if declared.size > 0
     declared.add(self.name)
@@ -62,7 +62,7 @@ abstract class Job
   # the declaration already. It never takes the declaration away: a
   # subclass of a job made by a factory stays one, whatever its own
   # `initialize` takes.
-  static def self.inherited -> Void
+  static def self.inherited
     return if statement_values[String](:divider_needs_factory).size > 0
     return if job_needs_factory
     ctors = constructors
@@ -72,7 +72,7 @@ abstract class Job
 
   # :nodoc:
   # Generates what [needs_factory] declares in `cls`.
-  static def self.needs_factory![T <: Job](cls: Meta::ClassDef[T]) -> Void
+  static def self.needs_factory![T <: Job](cls: Meta::ClassDef[T])
     cls.doc ":nodoc:"
     cls.def_class_method(:new_job, override: true) do -> Job
       raise ArgumentError.new("#{name} needs a factory, and none is given")
@@ -88,7 +88,7 @@ abstract class Job
   # :nodoc:
   # Runs `perform` (`job_args` generates the one that decodes the arguments
   # and gives them to `perform(args, job)`).
-  def run_with(job: Context, args: String) -> Void
+  def run_with(job: Context, args: String)
     perform(job)
   end
 
@@ -126,7 +126,7 @@ abstract class Job
 
   # The job's queue: a name of letters, digits and `_` (at compile
   # time: an error at the statement otherwise).
-  static def self.queue(name: Symbol) -> Void
+  static def self.queue(name: Symbol)
     q = name.to_s
     raise ArgumentError.new("a queue's name is letters, digits and _, not #{q.inspect}") unless q.match?(/\A[A-Za-z0-9_]{1,64}\z/)
     doc "The queue: `#{q}`."
@@ -134,7 +134,7 @@ abstract class Job
   end
 
   # How many attempts the job gets before it is discarded: 1 or more.
-  static def self.max_attempts(n: Int) -> Void
+  static def self.max_attempts(n: Int)
     raise ArgumentError.new("max_attempts is 1 or more, not #{n}") if n < 1
     doc "How many attempts before the job is discarded: #{n}."
     def_class_method(:job_max_attempts, override: true) { n }
@@ -142,7 +142,7 @@ abstract class Job
 
   # The time an attempt may take: longer, the attempt is stopped and
   # counts as failed. At least a millisecond.
-  static def self.timeout(limit: Duration) -> Void
+  static def self.timeout(limit: Duration)
     ms = limit.to_ms
     raise ArgumentError.new("a timeout is at least 1ms, not #{limit}") if ms < 1
     doc "The time an attempt may take: #{ms}ms."
@@ -187,7 +187,7 @@ abstract class Job
   # job with [Divider::ArgsError], which names where and what was expected (not
   # the value found: it may be a secret). A field cannot be
   # named `repo`, `at`, `after` or `priority`, and `job_args` comes once.
-  static def self.job_args[A](type: Type[A]) -> Void
+  static def self.job_args[A](type: Type[A])
     perform = method_ref[(A, Context) -> Void](:perform)
     fields = type.fields
     raise ArgumentError.new("#{type.name} has no fields: a job without arguments needs no `job_args`") if fields.empty?
@@ -329,7 +329,7 @@ abstract class Job
   # :nodoc:
   # Raises unless a field of the class `t` can be a job's argument
   # (`job_args`); `path` names it.
-  static def self.encodable!(t: Type[Object], path: String, depth: Int) -> Void
+  static def self.encodable!(t: Type[Object], path: String, depth: Int)
     return if ENCODABLE.any? { |e| t == e }
     raise ArgumentError.new("#{path}: nested too deep") if depth > 16
     if t.method?(:with) && t.method?(:to_h) && !t.fields.empty?
@@ -354,7 +354,7 @@ abstract class Job
   # `by` names fields of the job's `job_args` that have no default (a field
   # left to its default is absent from the row's JSON), so `unique`
   # comes after `job_args`.
-  static def self.unique(*, by: Array[Symbol] = [], period: Duration? = nil) -> Void
+  static def self.unique(*, by: Array[Symbol] = [], period: Duration? = nil)
     ms = period&.to_ms
     raise ArgumentError.new("a unique period is at least 1s, not #{period}") if ms && ms < 1000
     raise ArgumentError.new("unique names an argument twice: #{by.inspect}") if by.uniq.size != by.size
