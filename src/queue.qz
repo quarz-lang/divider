@@ -32,7 +32,10 @@ module Queue
   def self.traced_insert_row(repo: Rotor::Repo, job: New) -> [Enqueued, Bool]
     start = EnqueueEvent.start(job, 1)
     Trace.span("divider.enqueue", start, kind: :producer) do |span|
-      got = Queue.insert_row(repo, job, Queue.context(span))
+      # (The context taken first; the statement in `Trace.quiet`: its time
+      # is the operation's, divider#64.)
+      trace = Queue.context(span)
+      got = Trace.quiet { Queue.insert_row(repo, job, trace) }
       span.set(start.with(id: got[0].id, duplicate: !got[1]))
       got
     end
@@ -141,12 +144,30 @@ module Queue
   def self.traced_insert_all(repo: Rotor::Repo, job: New, args: Array[String], news: Array[New]) -> Array[Enqueued]
     start = EnqueueEvent.start(job, args.size)
     Trace.span("divider.enqueue", start, kind: :producer) do |span|
-      Queue.insert_all_with(repo, job, args, news, Queue.context(span))
+      # (As `traced_insert_row`; `Testing.inline`'s jobs run outside the
+      # quiet, traced.)
+      trace = Queue.context(span)
+      done, inserted = Trace.quiet { Queue.insert_all_rows(repo, job, args, trace) }
+      Queue.inserted_all(repo, done, inserted, news)
     end
   end
 
   # :nodoc:
   def self.insert_all_with(repo: Rotor::Repo, job: New, args: Array[String], news: Array[New], trace: String?) -> Array[Enqueued]
+    done, inserted = Queue.insert_all_rows(repo, job, args, trace)
+    Queue.inserted_all(repo, done, inserted, news)
+  end
+
+  # :nodoc:
+  # `Testing.inline`: each job inserted, in order.
+  def self.inserted_all(repo: Rotor::Repo, done: Array[Enqueued], inserted: Array[Bool], news: Array[New]) -> Array[Enqueued]
+    done.each_with_index { |e, i| Testing.inserted(repo, e, news[i]) if inserted[i] }
+    done
+  end
+
+  # :nodoc:
+  # The statements of `insert_all`: the jobs, and which were inserted.
+  def self.insert_all_rows(repo: Rotor::Repo, job: New, args: Array[String], trace: String?) -> [Array[Enqueued], Array[Bool]]
     unset: Enqueued? = nil
     out: Array[Enqueued?] = args.map { |_| unset }
     inserted: Array[Bool] = args.map { |_| false }
@@ -190,10 +211,7 @@ module Queue
     end
     raise Error.new("enqueue_all: the unique key of #{job.class_name} kept changing hands") unless pending.empty?
     repo.query("SELECT pg_notify('divider', $1)", [job.queue]) { |_| nil } if notify
-    done = out.map { |e| e.as(Enqueued) }
-    # (`Divider::Testing.inline`: each job inserted, in order.)
-    done.each_with_index { |e, i| Testing.inserted(repo, e, news[i]) if inserted[i] }
-    done
+    [out.map { |e| e.as(Enqueued) }, inserted]
   end
 
   # One statement over `args`: for each, in order, the job inserted (nil

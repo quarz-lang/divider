@@ -193,14 +193,85 @@ class TraceTest < Test::Case
       queries = named(records, "pg.query").map { |r| [r.parent, attrs(r.last)["statement"]? || "-"] }
       statements = queries.map { |q| q[1] }
       assert_true(statements.any? { |t| t.include?("SELECT 41 + 1") }, statements.inspect)
-      queries.each do |q|
-        if q[1].include?("SELECT 41 + 1")
-          assert_equal(perf, q[0])
-        else
-          # Only the enqueue's insert, a child of `divider.enqueue`.
-          assert_true(q[1].include?("INSERT INTO divider_jobs"), "an untraced statement was reported: #{q[1]}")
+      # (The enqueue's insert and notify are quiet too: divider#64.)
+      assert_equal([[perf, "SELECT 41 + 1"]], queries)
+    end
+  end
+
+  # divider#64: an enqueue's own statements (its insert and pg_notify)
+  # are quiet, its time the operation's; the caller's statements in the
+  # same transaction are traced; the row still carries the enqueue's
+  # context, so the attempt is its child.
+  def test_an_enqueue_reports_no_statement_of_its_own
+    with_repo do |repo|
+      records = Trace::Testing.record do
+        repo.transaction do |tx|
+          tx.query("SELECT 'before'") { |_| nil }
+          TrOk.enqueue(tx)
+          tx.query("SELECT 'after'") { |_| nil }
+        end
+        assert_equal(1, Divider::Testing.drain(repo, jobs: JOBS))
+      end
+      enq = records.index { |r| r.name == "divider.enqueue" }
+      assert_false(enq.nil?)
+      assert_equal(Array[String].new, records.select { |r| r.parent == enq && r.name != "divider.perform" }.map { |r| r.name })
+      statements = named(records, "pg.query").map { |r| attrs(r.last)["statement"]? || "-" }
+      assert_true(statements.any? { |t| t.include?("'before'") }, statements.inspect)
+      assert_true(statements.any? { |t| t.include?("'after'") }, statements.inspect)
+      assert_false(statements.any? { |t| t.include?("divider_jobs") || t.include?("pg_notify") }, statements.inspect)
+      assert_equal([enq], named(records, "divider.perform").map { |r| r.parent })
+    end
+  end
+
+  # The same for enqueue_all.
+  def test_enqueue_all_reports_no_statement_of_its_own
+    with_repo do |repo|
+      records = Trace::Testing.record do
+        repo.transaction do |tx|
+          tx.query("SELECT 'before'") { |_| nil }
+          TrArgs.enqueue_all(repo: tx, args: ["a", "b"].map { |w| TrArgs::Args.new(w) })
+        end
+        assert_equal(2, Divider::Testing.drain(repo, jobs: JOBS))
+      end
+      enq = records.index { |r| r.name == "divider.enqueue" }
+      assert_false(enq.nil?)
+      assert_equal(Array[String].new, records.select { |r| r.parent == enq && r.name != "divider.perform" }.map { |r| r.name })
+      statements = named(records, "pg.query").map { |r| attrs(r.last)["statement"]? || "-" }
+      assert_true(statements.any? { |t| t.include?("'before'") }, statements.inspect)
+      assert_false(statements.any? { |t| t.include?("divider_jobs") || t.include?("pg_notify") }, statements.inspect)
+      assert_equal("#{enq} #{enq}", named(records, "divider.perform").map { |r| r.parent.to_s }.join(" "))
+    end
+  end
+
+  # `Testing.inline` performs enqueue_all's jobs as they are inserted,
+  # outside the statements' quiet: their attempts are recorded, children
+  # of the enqueue.
+  def test_inline_jobs_of_enqueue_all_are_traced
+    with_repo do |repo|
+      records = Trace::Testing.record do
+        Divider::Testing.inline(repo) { TrArgs.enqueue_all(repo: repo, args: ["a", "b"].map { |w| TrArgs::Args.new(w) }) }
+      end
+      enq = records.index { |r| r.name == "divider.enqueue" }
+      assert_false(enq.nil?)
+      assert_equal("#{enq} #{enq}", named(records, "divider.perform").map { |r| r.parent.to_s }.join(" "))
+    end
+  end
+
+  # An insert that fails (here a constraint the row breaks, not a live
+  # job's key) is still the operation's error, though quiet.
+  def test_a_failing_insert_is_the_enqueue_s_error
+    with_repo do |repo|
+      repo.exec("ALTER TABLE divider_jobs ADD CONSTRAINT divider_tr_refused CHECK (priority <> 7)")
+      raised = ""
+      records = Trace::Testing.record do
+        begin
+          TrOk.enqueue(repo, priority: 7)
+        rescue PG::ServerError => e
+          raised = e.class.name
         end
       end
+      assert_equal("PG::ServerError", raised)
+      assert_equal(["divider.enqueue PG::ServerError"], records.map { |r| "#{r.name} #{r.error}" })
     end
   end
 
