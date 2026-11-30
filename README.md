@@ -85,6 +85,9 @@ end
   job exists, and a worker hears of it, only once that commits. `at:` is a
   time, `after:` a delay from the database's now; `priority:` 0 (first) to
   9, 5 by default.
+- Traced (`Divider::Trace`'s doc lists what is reported): an enqueue is one `divider.enqueue` operation, and the job's attempts are its children.
+  - divider's own statements run in `Trace.quiet`, the enqueue's `INSERT` and its `pg_notify` included (divider#64). So an enqueue shows no database operations of its own; their time is the `divider.enqueue` operation's.
+  - The caller's own statements, in its transaction, are traced as before.
 - A job with `job_args` is enqueued with keywords: `repo:`, its arguments
   (optional where the data type has a default), and the scheduling ones;
   an argument named `repo`, `at`, `after` or `priority` is refused. Those

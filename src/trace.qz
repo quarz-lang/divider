@@ -15,9 +15,11 @@ require "trace"
 #
 # divider's own connections and statements (the listening connection
 # and its LISTEN, the fetch, the heartbeat and maintenance, the cron
-# claim, the outcome's write, the schema check, and
-# `Divider::Testing.drain`'s) run in `Trace.quiet`; a job's own
-# operations are traced.
+# claim, the outcome's write, the schema check, an enqueue's insert and
+# its `pg_notify`, and `Divider::Testing.drain`'s) run in `Trace.quiet`;
+# a job's own operations are traced. An enqueue's statements take its
+# operation's time: `divider.enqueue` is theirs, with the job, the
+# queue, the count, the id and whether it was a duplicate.
 #
 # **Never exported:** the job's arguments, its unique key, an error's
 # message.
