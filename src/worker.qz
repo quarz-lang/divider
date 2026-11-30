@@ -204,9 +204,11 @@ class Worker
     until @stop.closed?
       conn: PG::Connection? = nil
       begin
-        c = PG::Connection.open(@config)
+        # (Quiet: the listening connection and its LISTEN are the worker's
+        # own, as its fetch is; a wait for a notification reports nothing.)
+        c = Trace.quiet { PG::Connection.open(@config) }
         conn = c
-        c.listen(Queue::CHANNEL)
+        Trace.quiet { c.listen(Queue::CHANNEL) }
         wakes.each_value { |ch| ch.try_send(nil) }
         until @stop.closed?
           # (Short waits: `shutdown` is seen soon.)

@@ -204,6 +204,33 @@ class TraceTest < Test::Case
     end
   end
 
+  # A running worker's own connections and statements (its listening
+  # connection and LISTEN, the fetch, maintenance) report nothing: with no
+  # job to run, a worker that starts and stops is silent.
+  def test_a_running_worker_reports_nothing_of_its_own
+    PG::Testing.with_cluster do |url|
+      PG::Pool.open(url, 2) do |pool|
+        repo = Rotor::Repo.new(pool: pool)
+        TraceTest.reset(repo)
+        begin
+          Rotor::Migrator.new(repo, Divider::Migrations.all, table: "divider_tr_versions").migrate
+          records = Trace::Testing.record do
+            w = Divider::Worker.new(url, jobs: JOBS, poll: 50.ms, node: "tr")
+            t = Task.spawn { w.run }
+            Task.sleep(500.ms)
+            w.shutdown
+            t.await
+          end
+          assert_equal("", records.map { |r| r.name }.join(" "))
+        ensure
+          TraceTest.reset(repo)
+        end
+      end
+    end
+  rescue PG::Testing::Unavailable => e
+    omit(e.message)
+  end
+
   def test_extract_of_a_stored_context
     assert_equal({"traceparent" => "x"}, Divider::Runner.extract("{\"traceparent\": \"x\", \"n\": 1}"))
     assert_equal(Hash[String, String].new, Divider::Runner.extract(nil))

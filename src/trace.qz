@@ -13,8 +13,9 @@ require "trace"
 # the enqueue, siblings of one another; a job enqueued without one (by a
 # cron entry, or before tracing) has root attempts.
 #
-# divider's own statements (the fetch, the heartbeat and maintenance, the
-# cron claim, the outcome's write, the schema check, and
+# divider's own connections and statements (the listening connection
+# and its LISTEN, the fetch, the heartbeat and maintenance, the cron
+# claim, the outcome's write, the schema check, and
 # `Divider::Testing.drain`'s) run in `Trace.quiet`; a job's own
 # operations are traced.
 #
