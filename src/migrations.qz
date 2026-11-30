@@ -35,7 +35,7 @@ end
 class Migrations::CreateJobs < Rotor::Migration
   version 20261108000001
 
-  def change -> Void
+  def change
     create_table :divider_jobs do |t|
       t.column :class, String
       t.column :queue, String
@@ -82,7 +82,7 @@ end
 class Migrations::AddTrace < Rotor::Migration
   version 20261108000003
 
-  def change -> Void
+  def change
     add_column :divider_jobs, :trace, sql: "jsonb", null: true
   end
 end
@@ -93,7 +93,7 @@ end
 class Migrations::CreateCron < Rotor::Migration
   version 20261108000002
 
-  def change -> Void
+  def change
     create_table :divider_cron, primary_key: false do |t|
       t.column :key, String, primary: true
       t.column :last_minute, Time

@@ -143,7 +143,7 @@ class Worker
 
   # Runs the queues until [shutdown], then closes the worker's
   # connections. A worker runs once.
-  def run -> Void
+  def run
     first = true
     @started.update do |was|
       first = !was
@@ -187,7 +187,7 @@ class Worker
   # as they take), then cancels them: their rows go back to `available`,
   # the attempt not counted (or to `cancelled`, when that was asked). A
   # second call cancels them at once. [run] returns then.
-  def shutdown(grace: Duration? = nil) -> Void
+  def shutdown(grace: Duration? = nil)
     if @stop.closed?
       @force.close
     else
@@ -200,7 +200,7 @@ class Worker
   # Listens for `enqueue`'s notifications until `shutdown`, waking the
   # queue's dispatcher; a lost connection is opened again (the
   # dispatchers poll meanwhile, and are woken once it is back).
-  def listen(wakes: Hash[String, Channel[Nil]]) -> Void
+  def listen(wakes: Hash[String, Channel[Nil]])
     until @stop.closed?
       conn: PG::Connection? = nil
       begin
@@ -240,7 +240,7 @@ class Worker
 
   # :nodoc:
   # The dispatcher of the queue `q`, running up to `n` jobs at once.
-  def dispatch(q: String, n: Int, wake: Channel[Nil]) -> Void
+  def dispatch(q: String, n: Int, wake: Channel[Nil])
     tokens = Channel[Nil].new(n)
     n.times { tokens.send(nil) }
     # (A job that ends wakes the dispatcher to fetch again.)
@@ -334,7 +334,7 @@ class Worker
   # Runs one attempt of `row`, records how it ended, and gives back its
   # slot. Only the worker's own cancellation leaves it (the row given
   # back first).
-  def attempt(row: Fetched, tokens: Channel[Nil], freed: Channel[Nil], begun: Atom[Set[Int]], key: Int) -> Void
+  def attempt(row: Fetched, tokens: Channel[Nil], freed: Channel[Nil], begun: Atom[Set[Int]], key: Int)
     begun.update { |b| b.add(key) }
     @running.update { |r| r.add(row.id) }
     begin
@@ -377,7 +377,7 @@ class Worker
   # part-way, one entry's transaction failing after others enqueued,
   # starts again at the next: in the same minute the claims keep those
   # enqueued from running twice, in a later one they run again.)
-  def schedule(done: Channel[Nil]) -> Void
+  def schedule(done: Channel[Nil])
     cron = @cron
     return if cron.nil?
     repo = Rotor::Repo.new(pool: @own)
@@ -407,7 +407,7 @@ class Worker
 
   # :nodoc:
   # The maintenance: every `heartbeat`, until `done` is closed.
-  def maintain(done: Channel[Nil]) -> Void
+  def maintain(done: Channel[Nil])
     repo = Rotor::Repo.new(pool: @own)
     loop do
       begin
@@ -430,13 +430,13 @@ class Worker
   # One round of maintenance: the heartbeat of this node's running jobs,
   # then, on one node at a time (an advisory lock), the rescue of the
   # running jobs of nodes that stopped beating and the pruning.
-  def maintain_once(repo: Rotor::Repo) -> Void
+  def maintain_once(repo: Rotor::Repo)
     # (divider's own statements: not traced.)
     Trace.quiet { maintain_quietly(repo) }
   end
 
   # :nodoc:
-  private def maintain_quietly(repo: Rotor::Repo) -> Void
+  private def maintain_quietly(repo: Rotor::Repo)
     ids = @running.get
     unless ids.empty?
       repo.exec("UPDATE divider_jobs SET locked_at = now() WHERE state = 'running' AND node = $1 " +
@@ -492,7 +492,7 @@ class Worker
   # it, along the whole search path (`to_regclass`), not in
   # `current_schema()` alone, so tables in a later schema of the path are
   # found.
-  def check_schema -> Void
+  def check_schema
     repo = Rotor::Repo.new(pool: @own)
     found = Trace.quiet do
       repo.query("SELECT to_regclass('divider_jobs') IS NOT NULL, EXISTS (SELECT 1 FROM pg_attribute " +
@@ -502,7 +502,6 @@ class Worker
     table, column = found[0]
     raise Error.new(Migrations::MISSING_TABLES) unless table
     raise Error.new(Migrations::MISSING_TRACE) unless column
-    nil
   end
 
   # :nodoc:
@@ -624,7 +623,7 @@ public def serve(database: String | PG::Config, *, jobs: Array[Type[Job]], queue
                  grace: Duration = 25.seconds, node: String? = nil, poll: Duration = 1.second,
                  on_error: (shareable (Exception, Context) -> Void)? = nil,
                  on_event: (shareable (Event) -> Void)? = nil, cron: Cron? = nil,
-                 factories: Array[Factory] = []) -> Void
+                 factories: Array[Factory] = [])
   worker = Worker.new(database, jobs: jobs, queues: queues, node: node, poll: poll, on_error: on_error, on_event: on_event, cron: cron,
                       factories: factories)
   Signal.trap(:TERM) { worker.shutdown(grace) }

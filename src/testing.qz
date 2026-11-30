@@ -119,7 +119,7 @@ module Testing
 
     # Passes when `fake` recorded a job of the class `job` whose arguments
     # include `args` (each equal as JSON; others ignored).
-    def assert_enqueued(job: Type[Job], **args: Object) -> Void
+    def assert_enqueued(job: Type[Job], **args: Object)
       found = Testing.enqueued(job).any? { |r| Testing.args_match?(r.args, args) }
       given = args.empty? ? "" : " with #{JSON.generate(args)}"
       recorded = Testing.enqueued(job).map(&:args)
@@ -128,7 +128,7 @@ module Testing
 
     # Passes when `fake` recorded no job of the class `job` whose arguments
     # include `args`.
-    def refute_enqueued(job: Type[Job], **args: Object) -> Void
+    def refute_enqueued(job: Type[Job], **args: Object)
       found = Testing.enqueued(job).any? { |r| Testing.args_match?(r.args, args) }
       assert(!found, "#{job.name} enqueued with #{JSON.generate(args)}")
     end
@@ -144,7 +144,7 @@ module Testing
   end
 
   # :nodoc:
-  def self.enter(mode: Symbol, factories: Hash[String, Factory] = {}) -> Void
+  def self.enter(mode: Symbol, factories: Hash[String, Factory] = {})
     STATE.update do |s|
       raise ArgumentError.new("Divider::Testing.#{mode} inside #{s.mode}") unless s.mode == :off
       if mode == :fake
@@ -153,7 +153,6 @@ module Testing
         s.with(mode: mode, pending: Array[[Int, Type[Job]]].new, factories: factories)
       end
     end
-    nil
   end
 
   # :nodoc:
@@ -179,7 +178,7 @@ module Testing
 
   # :nodoc:
   # In `inline`: runs `e` (or defers it, inside a transaction).
-  def self.inserted(repo: Rotor::Repo, e: Enqueued, job: Queue::New) -> Void
+  def self.inserted(repo: Rotor::Repo, e: Enqueued, job: Queue::New)
     cls = job.job
     return if cls.nil?
     queued = false
@@ -195,7 +194,7 @@ module Testing
   # transaction (on another connection) may not be over yet.
   # The final pass goes on until nothing is pending (a job it runs may
   # enqueue more, in a transaction).
-  def self.run_pending(repo: Rotor::Repo, final: Bool) -> Void
+  def self.run_pending(repo: Rotor::Repo, final: Bool)
     made = STATE.get.factories
     while true
       taken = Testing.take_pending

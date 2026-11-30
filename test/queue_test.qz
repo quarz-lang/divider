@@ -21,7 +21,7 @@ class QtBatch < Divider::Job
   queue :mail
   data Args = (n: Int)
   job_args Args
-  def perform(args: Args, job: Divider::Context) -> Void
+  def perform(args: Args, job: Divider::Context)
   end
 end
 
@@ -29,7 +29,7 @@ class QtBatchOnce < Divider::Job
   data Args = (n: Int, tag: String)
   job_args Args
   unique by: [:n]
-  def perform(args: Args, job: Divider::Context) -> Void
+  def perform(args: Args, job: Divider::Context)
   end
 end
 
@@ -42,7 +42,7 @@ class QueueTest < Test::Case
 
   # (PG_TEST_URL's server is shared and kept between runs: the table is
   # dropped before and after.)
-  def with_repo(&: (Rotor::Repo, String) -> Void) -> Void
+  def with_repo(&: (Rotor::Repo, String) -> Void)
     PG::Testing.with_cluster do |url|
       PG::Pool.open(url, 2) do |pool|
         repo = Rotor::Repo.new(pool: pool)
@@ -59,7 +59,7 @@ class QueueTest < Test::Case
     omit(e.message)
   end
 
-  def self.reset(repo: Rotor::Repo) -> Void
+  def self.reset(repo: Rotor::Repo)
     repo.exec("DROP TABLE IF EXISTS divider_jobs, divider_cron, divider_test_versions")
   end
 
